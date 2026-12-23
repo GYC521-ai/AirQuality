@@ -1491,7 +1491,7 @@ static LRESULT CALLBACK proc(HWND hw,UINT msg,WPARAM wp,LPARAM lp)
 static int runWindow(HINSTANCE instance,HINSTANCE last,LPWSTR args,int show)
 {
     (void)last;(void)args;
-    SetProcessDPIAware();
+
     DWORD len=GetModuleFileNameW(NULL,folder,MAX_PATH);
     if(!len||len>=MAX_PATH)return 1;
     wchar_t *slash=wcsrchr(folder,L'\\');
@@ -1860,8 +1860,134 @@ void drawHelp(void)
     button(FOLDER,270,741,185,42,IC_FOLD,L"打开数据目录",0);
 }
 
+// 本地课堂演示账号，只控制界面入口，不保护磁盘上的 CSV 文件。
+enum { LOGIN_USER=501, LOGIN_PASS, LOGIN_HINT };
+static HFONT loginBody,loginTitle;
+static HWND loginItem(HWND dlg,LPCWSTR type,LPCWSTR label,int id,DWORD style,
+                      int x,int y,int w,int h,HFONT face)
+{
+    HWND item=CreateWindowExW(0,type,label,
+        WS_CHILD|WS_VISIBLE|style,x,y,w,h,dlg,(HMENU)(INT_PTR)id,GetModuleHandleW(NULL),NULL);
+    SendMessageW(item,WM_SETFONT,(WPARAM)face,TRUE);
+    return item;
+}
+
+static void paintLogin(HWND dlg,HDC dc)
+{
+    HDC prev=canvas;
+    canvas=CreateCompatibleDC(dc);
+    HBITMAP bmp=CreateCompatibleBitmap(dc,1520,928);
+    HGDIOBJ old=SelectObject(canvas,bmp);
+    SetBkMode(canvas,TRANSPARENT);
+    box(0,0,760,464,0,PAPER,-1);
+    fade(0,0,360,240,0xe3faf4,0xc0ebe9);
+    campus(-153,203); box(360,0,400,464,0,PAPER,-1);
+    box(0,386,360,78,0,DARK,-1);
+    box(32,38,42,42,13,GREEN,-1);
+    icon(IC_AIR,53,59,PAPER);
+    text(86,38,244,42,15,1,GREEN,0,L"C A M P U S   A I R");
+    text(32,102,310,64,43,1,DARK,0,L"清风校园");
+    text(34,170,310,30,18,0,0x296061,0,L"空气质量日报与超标预警");
+    for(int i=0;i<4;i++){
+        int x=22+84*i;
+        dot(x+4,425,3,0x83e4c6);
+        text(x+14,406,67,38,14,0,0xe4faf5,0,sites[i]);
+    }
+    text(412,45,300,46,29,1,DARK,0,L"用户登录");
+    text(413,94,300,26,15,0,GRAY,0,L"登录后查看校园各站点的空气质量");
+    for(int i=0;i<2;i++){
+        int y=146+i*94;
+        text(412,y,290,24,15,1,INK,0,i?L"密码":L"用户名");
+        int focus=GetFocus()==GetDlgItem(dlg,i?LOGIN_PASS:LOGIN_USER);
+        box(412,y+30,296,46,9,PAPER,focus?GREEN:0xc9d9db);
+    }
+    SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,NULL);
+    StretchBlt(dc,0,0,760,464,canvas,0,0,1520,928,SRCCOPY);
+    SelectObject(canvas,old);DeleteObject(bmp);DeleteDC(canvas);canvas=prev;
+}
+static INT_PTR CALLBACK loginProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp)
+{
+    switch(msg){
+    case WM_INITDIALOG:{
+        SetWindowTextW(dlg,L"清风校园 | 用户登录");
+        RECT r={0,0,760,464},desk;
+        AdjustWindowRectEx(&r,GetWindowLongW(dlg,GWL_STYLE),FALSE,GetWindowLongW(dlg,GWL_EXSTYLE));
+        SystemParametersInfoW(SPI_GETWORKAREA,0,&desk,0);
+        int w=r.right-r.left,h=r.bottom-r.top;
+        SetWindowPos(dlg,NULL,(desk.left+desk.right-w)/2,(desk.top+desk.bottom-h)/2,w,h,SWP_NOZORDER);
+        loginBody=font(17,0);loginTitle=font(18,1);
+        HWND user=loginItem(dlg,L"EDIT",L"",LOGIN_USER,WS_TABSTOP|ES_AUTOHSCROLL,425,188,270,24,loginBody);
+        HWND pass=loginItem(dlg,L"EDIT",L"",LOGIN_PASS,WS_TABSTOP|ES_AUTOHSCROLL|ES_PASSWORD,425,282,270,24,loginBody);
+        SendMessageW(user,EM_SETLIMITTEXT,63,0);SendMessageW(pass,EM_SETLIMITTEXT,63,0);
+        loginItem(dlg,L"STATIC",L"",LOGIN_HINT,0,412,326,296,26,loginBody);
+        loginItem(dlg,L"BUTTON",L"登录",IDOK,WS_TABSTOP|BS_OWNERDRAW,412,360,296,48,loginTitle);
+        SendMessageW(dlg,DM_SETDEFID,IDOK,0);
+        SetFocus(user);return FALSE;
+    }
+    case WM_ERASEBKGND:return TRUE;
+    case WM_PAINT:{
+        PAINTSTRUCT ps;HDC dc=BeginPaint(dlg,&ps);
+        paintLogin(dlg,dc);EndPaint(dlg,&ps);return TRUE;
+    }
+    case WM_DRAWITEM:{
+        DRAWITEMSTRUCT *b=(DRAWITEMSTRUCT*)lp;
+        HDC dc=b->hDC;
+        int savedDC=SaveDC(dc);
+        FillRect(dc,&b->rcItem,GetStockObject(WHITE_BRUSH));
+        HBRUSH bg=CreateSolidBrush(ink((b->itemState&ODS_SELECTED)?DARK:GREEN));
+        SelectObject(dc,bg);SelectObject(dc,GetStockObject(NULL_PEN));
+        RoundRect(dc,0,0,296,48,18,18);
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink(PAPER));SelectObject(dc,loginTitle);
+        SetTextAlign(dc,TA_CENTER|TA_TOP); TextOutW(dc,148,12,L"登  录",4);
+        if(b->itemState&ODS_FOCUS){RECT r={6,6,290,42};DrawFocusRect(dc,&r);}
+        RestoreDC(dc,savedDC);DeleteObject(bg);return TRUE;
+    }
+    case WM_CTLCOLORDLG:return (INT_PTR)GetStockObject(WHITE_BRUSH);
+    case WM_CTLCOLORSTATIC:
+        SetTextColor((HDC)wp,ink(GetDlgCtrlID((HWND)lp)==LOGIN_HINT?RED:GREEN));
+        SetBkColor((HDC)wp,RGB(255,255,255));
+        return (INT_PTR)GetStockObject(WHITE_BRUSH);
+    case WM_CLOSE:EndDialog(dlg,IDCANCEL);return TRUE;
+    case WM_COMMAND:
+        if(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS)InvalidateRect(dlg,NULL,FALSE);
+        if(LOWORD(wp)==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(LOWORD(wp)==IDOK){
+            wchar_t user[64]={0},pass[64]={0};
+            GetDlgItemTextW(dlg,LOGIN_USER,user,64);
+            GetDlgItemTextW(dlg,LOGIN_PASS,pass,64);
+            int ok=!wcscmp(user,L"admin")&&!wcscmp(pass,L"123456");
+            int empty=!*user||!*pass;
+            SecureZeroMemory(pass,sizeof pass);
+            SetDlgItemTextW(dlg,LOGIN_PASS,L"");
+            if(ok)EndDialog(dlg,IDOK);
+            else{
+                SetDlgItemTextW(dlg,LOGIN_HINT,empty?L"请输入用户名和密码。":L"用户名或密码错误，请重新输入。");
+                SetFocus(GetDlgItem(dlg,*user?LOGIN_PASS:LOGIN_USER));
+            }
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static int showLogin(HINSTANCE app)
+{
+    struct {DLGTEMPLATE dlg; WORD menu,cls,title; DWORD padding;} form={0};
+    form.dlg.style=WS_POPUP|WS_CLIPCHILDREN|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+    form.dlg.cx=220;form.dlg.cy=200;
+    INT_PTR result=DialogBoxIndirectParamW(app,&form.dlg,NULL,loginProc,0);
+    DeleteObject(loginBody);DeleteObject(loginTitle);
+    if(result==-1)MessageBoxW(NULL,L"无法创建登录窗口。",L"清风校园",MB_ICONERROR);
+    return result==IDOK;
+}
+
 int main(void)
 {
-    return runWindow(GetModuleHandleW(NULL), NULL, NULL, SW_SHOWNORMAL);
+    SetProcessDPIAware();
+    HINSTANCE app=GetModuleHandleW(NULL);
+    if(!showLogin(app))return 0;
+    return runWindow(app,NULL,NULL,SW_SHOWNORMAL);
 }
+
+
 
